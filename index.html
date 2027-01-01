@@ -78,6 +78,7 @@ nav button[aria-current="page"]{color:var(--ink);box-shadow:inset 0 3px 0 var(--
 .rate{display:flex;gap:6px;margin-top:6px}
 .rate button{width:40px;height:40px;padding:0;font-family:"Barlow Condensed",Arial,sans-serif;font-size:18px;font-weight:600}
 .rate button.on{background:var(--cone);border-color:var(--cone);color:#fff}
+.rate button[data-v="skip"]{width:auto;padding:0 12px;margin-left:auto}
 .goal{font-size:20px;font-family:"Barlow Condensed",Arial,sans-serif;font-weight:600;line-height:1.25}
 .hit{border-left:3px solid var(--go);padding-left:10px;margin-top:10px;font-size:15px}
 .trend{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:15px;margin-top:10px;font-variant-numeric:tabular-nums}
@@ -379,7 +380,7 @@ function renderToday(){
     ${d.lv ? `<div class="lvl">Level ${L} of 3 · ${d.lv(r)}</div>` : ''}
     <div class="fig ${d.wide?'wide':''}">${draw(d.fig,c)}</div>
     <dl><dt>Objective</dt><dd>${d.obj}</dd><dt>Cue</dt><dd>${d.cue}</dd><dt>Fault</dt><dd>${d.fault}</dd></dl>
-    ${done ? '' : `<div class="rate" data-rate="${n}" aria-label="Rate ${d.name} 1 to 5">${[1,2,3,4,5].map(v=>`<button data-v="${v}">${v}</button>`).join('')}</div>`}`; };
+    ${done ? '' : `<div class="rate" data-rate="${n}" aria-label="Rate ${d.name} 1 to 5">${[1,2,3,4,5].map(v=>`<button data-v="${v}">${v}</button>`).join('')}<button data-v="skip">Skip</button></div>`}`; };
   document.getElementById('today').innerHTML = `
     <section class="card">
       <div class="eyebrow">Cycle ${c} of 8 · goal</div>
@@ -416,7 +417,7 @@ function renderToday(){
       <div class="block"><div class="t">Cool down</div><button class="timer" data-timer="cool" data-min="2">2:00</button><div class="m">2 min · one slow lap, then rate the drills</div></div>
       <div style="margin-top:14px">
         ${done ? `<div class="row"><span>Done ${new Date(done.ts).toLocaleDateString()} · rated A ${done.r[A]??'–'} · B ${done.r[B]??'–'}</span><button data-undo="${s.key}">Undo</button></div>`
-               : `<button class="primary" id="mark" disabled>Rate both drills to finish</button>`}
+               : `<button class="primary" id="mark" disabled>Rate or skip both drills to finish</button>`}
       </div>
     </section>`;
   const ratings = {};
@@ -425,7 +426,7 @@ function renderToday(){
   q('#today [data-check]').forEach(b=>b.onclick=()=>{ prep[b.dataset.check]=!prep[b.dataset.check]; prep.open=b.closest('details').dataset.checkGroup; const y=window.scrollY; renderToday(); window.scrollTo(0,y); });
   q('#today [data-check-group]').forEach(d=>d.ontoggle=()=>{ if(d.open) prep.open=d.dataset.checkGroup; else if(prep.open===d.dataset.checkGroup) prep.open=null; });
   q('#today .rate').forEach(r=>r.querySelectorAll('button').forEach(b=>b.onclick=()=>{
-    ratings[r.dataset.rate]=+b.dataset.v; r.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+    ratings[r.dataset.rate]=+b.dataset.v||'skip'; r.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
     const m=document.getElementById('mark'); if(ratings[A]&&ratings[B]){ m.disabled=false; m.textContent='Mark session done'; }
   }));
   const mark=document.getElementById('mark'); if(mark) mark.onclick=()=>{ state.done[s.key]={ts:Date.now(),r:{...ratings}}; save(); stopTimers(); prep={}; viewCycle=currentCycle(); viewSession=null; renderToday(); window.scrollTo(0,0); };
@@ -454,7 +455,7 @@ document.getElementById('flash').onclick=alarmOff;
 function renderCycle(){
   const c=viewCycle, p=PLAN[c-1], sessions=SESSIONS(c);
   const drillIds=[...new Set(p.core.flat())];
-  const trend = drillIds.map(n=>{ const rs=[]; for(let cc=1;cc<=8;cc++) for(const s of SESSIONS(cc)){ const d=state.done[s.key]; if(d&&d.r[n]) rs.push(d.r[n]); }
+  const trend = drillIds.map(n=>{ const rs=[]; for(let cc=1;cc<=8;cc++) for(const s of SESSIONS(cc)){ const d=state.done[s.key]; if(d&&d.r[n]>0) rs.push(d.r[n]); }
     return `<b>${DRILLS[n].name}</b><span>${rs.length? rs.join(' → ') : '—'}</span>`; }).join('');
   document.getElementById('cycle').innerHTML=`
     <section class="card">
