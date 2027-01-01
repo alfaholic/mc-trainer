@@ -104,6 +104,7 @@ summary .n{color:var(--muted);font-family:"Barlow Condensed",Arial,sans-serif;fo
 .n.ok{color:var(--go)}
 .lvl{font-family:"Barlow Condensed",Arial,sans-serif;font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--cone);margin-top:4px}
 #ref a{color:var(--path)}
+select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);width:100%;margin-top:8px}
 textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;margin-top:8px}
 @media print{
   body{padding:0;background:#fff;color:#000}
@@ -372,11 +373,15 @@ let timers = {}, ac, alarm, lock, chain = null, rideInfo = {}, fullRange = false
 
 // ---- Today ----
 function renderToday(){
-  const c = viewCycle, p = PLAN[c-1], sessions = SESSIONS(c);
+  // Custom session: any two drills at any level. Ratings are saved; it never advances the cycle.
+  const cu = state.custom || (state.custom = {a:11, b:12});
+  const c = viewCycle, p = PLAN[c-1], sessions = [...SESSIONS(c), {key:'custom', label:'Custom', drills:[cu.a,cu.b]}];
   if(!viewSession || !sessions.find(s=>s.key===viewSession)) viewSession = (sessions.find(s=>s.core && !state.done[s.key]) || sessions[0]).key;
   const s = sessions.find(x=>x.key===viewSession), done = state.done[s.key];
-  const r = range(c), {box,wv,lane,L} = r;
-  document.getElementById('hdr-eyebrow').textContent = `Cycle ${c} · ${s.label} · Level ${L}`;
+  const isCustom = s.key==='custom', lc = isCustom ? [1,3,6][(cu.L||LEVEL(currentCycle()))-1] : c;   // lc: a cycle that draws at the wanted level
+  const r = range(lc), {box,wv,lane,L} = r;
+  document.getElementById('hdr-eyebrow').textContent = isCustom ? `Custom · Level ${L}` : `Cycle ${c} · ${s.label} · Level ${L}`;
+  const pick = (id,v)=>`<select id="${id}" aria-label="Drill ${id==='cuA'?'A':'B'}">${Object.keys(DRILLS).map(n=>`<option value="${n}" ${+n===v?'selected':''}>${n}. ${DRILLS[n].name}</option>`).join('')}</select>`;
   const [A,B] = s.drills;
   // Cone groups today's two drills ride on; the rest of the Range can stay in the bag.
   const today = GROUPS.filter(g=>[A,B].some(n=>{ const f=DRILLS[n].fig; return ((typeof f==='function'?f(r):f).hi||GROUPS).includes(g); }));
@@ -397,15 +402,16 @@ function renderToday(){
       <div class="m">${min} min · ${d.fam}</div>
     </div>
     ${d.lv ? `<div class="lvl">Level ${L} of 3 · ${d.lv(r)}</div>` : ''}
-    <div class="fig ${d.wide?'wide':''}">${draw(d.fig,c)}</div>
+    <div class="fig ${d.wide?'wide':''}">${draw(d.fig,lc)}</div>
     <dl><dt>Objective</dt><dd>${d.obj}</dd><dt>Cue</dt><dd>${d.cue}</dd><dt>Fault</dt><dd>${d.fault}</dd></dl>
     ${done ? '' : `<div class="rate" data-rate="${n}" aria-label="Rate ${d.name} 1 to 5">${[1,2,3,4,5].map(v=>`<button data-v="${v}">${v}</button>`).join('')}<button data-v="skip">Skip</button></div>`}`; };
   document.getElementById('today').innerHTML = `
     <section class="card">
-      <div class="eyebrow">Cycle ${c} of 8 · goal</div>
-      <div class="goal">${p.goal}</div>
-      <div class="hit">${p.hit}</div>
+      <div class="eyebrow">${isCustom ? 'Custom session' : `Cycle ${c} of 8 · goal`}</div>
+      <div class="goal">${isCustom ? 'Your pick' : p.goal}</div>
+      <div class="hit">${isCustom ? 'Any two drills, any level. Ratings are saved; the cycle does not advance.' : p.hit}</div>
       <div class="chips">${sessions.map(x=>`<button class="chip ${x.key===viewSession?'on':''} ${state.done[x.key]?'done':''}" data-session="${x.key}">${x.label}</button>`).join('')}</div>
+      ${isCustom ? `${pick('cuA',cu.a)}${pick('cuB',cu.b)}<div class="chips">${[1,2,3].map(v=>`<button class="chip ${v===L?'on':''}" data-culevel="${v}">Level ${v}</button>`).join('')}</div>` : ''}
     </section>
     <section class="card no-print">
       <div class="eyebrow">Before you ride</div>
@@ -421,7 +427,7 @@ function renderToday(){
         <button class="timer" data-timer="setup" data-min="4">4:00</button>
         <div class="m">4 min · ${nCones<17 ? nCones+' of 17 cones today' : '17 cones'} · ${[...sizes,'one easy lap'].join(' · ')}</div>
       </div>
-      <div class="fig wide">${rangeFig(c, need)}</div>
+      <div class="fig wide">${rangeFig(lc, need)}</div>
       ${today.length<GROUPS.length ? `<button class="chip no-print" id="fullrange">${fullRange ? "Show today's cones only" : 'Show all 17 cones'}</button>` : ''}
       <details class="no-print"><summary><span class="n">Cone placement steps</span></summary>
         <ol class="steps">
@@ -445,9 +451,12 @@ function renderToday(){
     ratings[r.dataset.rate]=+b.dataset.v||'skip'; r.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
     const m=document.getElementById('mark'); if(ratings[A]&&ratings[B]){ m.disabled=false; m.textContent='Mark session done'; }
   }));
-  const mark=document.getElementById('mark'); if(mark) mark.onclick=()=>{ state.done[s.key]={ts:Date.now(),r:{...ratings}}; save(); stopTimers(); prep={}; viewCycle=currentCycle(); viewSession=null; renderToday(); window.scrollTo(0,0); };
+  const mark=document.getElementById('mark'); if(mark) mark.onclick=()=>{ state.done[isCustom ? 'x'+Date.now() : s.key]={ts:Date.now(),r:{...ratings}}; save(); stopTimers(); prep={}; viewCycle=currentCycle(); viewSession=null; renderToday(); window.scrollTo(0,0); };
   q('#today [data-undo]').forEach(b=>b.onclick=()=>{ delete state.done[b.dataset.undo]; save(); renderToday(); });
   q('#today [data-timer]').forEach(b=>b.onclick=()=>toggleTimer(b));
+  const setCu = ch=>{ Object.assign(cu,ch); save(); stopTimers(); const y=window.scrollY; renderToday(); window.scrollTo(0,y); };
+  q('#cuA,#cuB').forEach(el=>el.onchange=()=>setCu(el.id==='cuA' ? {a:+el.value} : {b:+el.value}));
+  q('#today [data-culevel]').forEach(b=>b.onclick=()=>setCu({L:+b.dataset.culevel}));
   for(const [id,t] of Object.entries(timers)) if(t.over){ const b=tbtn(id); b.className='timer over'; b.textContent='Done'; }
   const fr=document.getElementById('fullrange'); if(fr) fr.onclick=()=>{ fullRange=!fullRange; const y=window.scrollY; renderToday(); window.scrollTo(0,y); };
   const rb=document.getElementById('ridebtn'); if(rb) rb.onclick=()=>{
@@ -503,7 +512,7 @@ document.getElementById('flash').onclick=alarmOff;
 function renderCycle(){
   const c=viewCycle, p=PLAN[c-1], sessions=SESSIONS(c);
   const drillIds=[...new Set(p.core.flat())];
-  const trend = drillIds.map(n=>{ const rs=[]; for(let cc=1;cc<=8;cc++) for(const s of SESSIONS(cc)){ const d=state.done[s.key]; if(d&&d.r[n]>0) rs.push(d.r[n]); }
+  const trend = drillIds.map(n=>{ const rs=Object.values(state.done).sort((a,b)=>a.ts-b.ts).filter(d=>d.r[n]>0).map(d=>d.r[n]);
     return `<b>${DRILLS[n].name}</b><span>${rs.length? rs.join(' → ') : '—'}</span>`; }).join('');
   document.getElementById('cycle').innerHTML=`
     <section class="card">
