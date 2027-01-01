@@ -75,6 +75,12 @@ nav button[aria-current="page"]{color:var(--ink);box-shadow:inset 0 3px 0 var(--
 .timer.over{background:var(--go);border-color:var(--go);color:#fff}
 #flash{position:fixed;inset:0;z-index:99;border:0;border-radius:0;background:var(--cone);color:#111;font:700 44px "Barlow Condensed",Arial,sans-serif;text-transform:uppercase;animation:flash .5s steps(1) infinite}
 @keyframes flash{50%{background:#fff}}
+#rideview{position:fixed;inset:0;z-index:98;background:var(--surface);color:var(--ink);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2vh;padding:24px;text-align:center;font-family:"Barlow Condensed",Arial,sans-serif}
+#rideview[hidden]{display:none}
+#rideview .rt{font-size:34px;font-weight:700;text-transform:uppercase;line-height:1.05}
+#rideview .rc{font-size:min(38vw,34vh);font-weight:700;font-variant-numeric:tabular-nums;line-height:.9}
+#rideview .rq{font:500 26px/1.25 Barlow,Arial,sans-serif}
+#rideview .rn{font-size:20px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .rate{display:flex;gap:6px;margin-top:6px}
 .rate button{width:40px;height:40px;padding:0;font-family:"Barlow Condensed",Arial,sans-serif;font-size:18px;font-weight:600}
 .rate button.on{background:var(--cone);border-color:var(--cone);color:#fff}
@@ -132,7 +138,8 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,Menlo,monospace;b
 <section class="screen" id="ref" hidden></section>
 </div>
 
-<button id="flash" hidden>Time · tap to stop</button>
+<div id="rideview" hidden></div>
+<button id="flash" hidden></button>
 <nav aria-label="Screens">
   <button data-go="today" aria-current="page">Today</button>
   <button data-go="cycle">Cycle</button>
@@ -211,12 +218,12 @@ function scalePath(d,X,Y,S){
     let out = cmd; for(let i=0;i<n.length;i+=2) out += ` ${X(n[i])} ${Y(n[i+1])}`; return out;
   });
 }
-function rangeFig(cycle){
+function rangeFig(cycle, hi=GROUPS){
   const {box,wv,lane} = range(cycle);
   return draw({
-    view:[-4,4,190,44], S:4,
-    dims:[[0,10,60,10,"60'",-1],[60,10,120,10,"60'",-1],[120,10+box,180,10+box,"60'",1],[0,10,0,10+lane,lane+"'",-1],[120,10,120,10+box,box+"'",-1],[10,24,10+wv,24,wv+"'",1],[60,10+lane,100,10+lane,"40'",1]],
-    labels:[[2,20,"RUNWAY"],[124,7,`BOX ${box}'×60'`],[62,29,"WEAVE"],[96,10,"SWERVE"],[64,45,"CURVE"]],
+    view:[-4,4,190,44], S:4, hi,
+    dims:[['runway',0,10,60,10,"60'",-1],['box',60,10,120,10,"60'",-1],['box',120,10+box,180,10+box,"60'",1],['runway',0,10,0,10+lane,lane+"'",-1],['box',120,10,120,10+box,box+"'",-1],['weave',10,24,10+wv,24,wv+"'",1],['swerve',60,10+lane,100,10+lane,"40'",1]].filter(d=>hi.includes(d[0])).map(d=>d.slice(1)),
+    labels:[['runway',2,20,"RUNWAY"],['box',124,7,`BOX ${box}'×60'`],['weave',62,29,"WEAVE"],['swerve',96,10,"SWERVE"],['curve',64,45,"CURVE"]].filter(l=>hi.includes(l[0])).map(l=>l.slice(1)),
   }, cycle);
 }
 
@@ -361,7 +368,7 @@ const coreDone = c => PLAN[c-1].core.filter((_,i)=>state.done[`c${c}s${i+1}`]).l
 const currentCycle = ()=>{ for(let c=1;c<=8;c++) if(coreDone(c)<3) return c; return 8; };
 let viewCycle = currentCycle();
 let viewSession = null; // key
-let timers = {}, ac, alarm, lock;
+let timers = {}, ac, alarm, lock, chain = null, rideInfo = {}, fullRange = false;
 
 // ---- Today ----
 function renderToday(){
@@ -371,6 +378,18 @@ function renderToday(){
   const r = range(c), {box,wv,lane,L} = r;
   document.getElementById('hdr-eyebrow').textContent = `Cycle ${c} · ${s.label} · Level ${L}`;
   const [A,B] = s.drills;
+  // Cone groups today's two drills ride on; the rest of the Range can stay in the bag.
+  const today = GROUPS.filter(g=>[A,B].some(n=>{ const f=DRILLS[n].fig; return ((typeof f==='function'?f(r):f).hi||GROUPS).includes(g); }));
+  const need = fullRange ? GROUPS : today, nCones = need.reduce((t,g)=>t+r.cones[g].length,0);
+  const sizes = [['runway',`lane ${lane}'`],['box',`box ${box}'`],['weave',`weave ${wv}'`]].filter(([g])=>need.includes(g)).map(x=>x[1]);
+  const steps = [
+    ['runway',`<b>Runway line A.</b> A straight line along the lot. Cone at 0', cone at 60' (20 paces).`],
+    ['runway',`<b>Runway line B.</b> ${lane}' to the right of A. Cones at 0' and 60'.`],
+    ['swerve',`<b>Swerve cone.</b> On line A's centerline, at 100'.`],
+    ['box',`<b>Box.</b> Near corners at 120' on line A and ${box}' to the right. Far corners 60' further. Four cones.`],
+    ['weave',`<b>Weave.</b> A line 10' right of line B, starting at 10'. Five cones, ${wv}' apart.`],
+    ['curve',`<b>Curve.</b> Three cones marking the outside of an arc below the swerve cone: 70', 88' (8' deeper), 106'.`]];
+  rideInfo = { A:{t:`A · ${DRILLS[A].name}`, q:DRILLS[A].cue.split('. ')[0].replace(/\.?$/,'.')}, B:{t:`B · ${DRILLS[B].name}`, q:DRILLS[B].cue.split('. ')[0].replace(/\.?$/,'.')}, cool:{t:'Cool down', q:'One slow lap, then rate the drills.'} };
   const block = (n,min,slot)=>{ const d=DRILLS[n]; return `
     <div class="block">
       <div class="t">${slot} · ${d.name}</div>
@@ -400,18 +419,15 @@ function renderToday(){
       <div class="block" style="border-top:0">
         <div class="t">Set the Range</div>
         <button class="timer" data-timer="setup" data-min="4">4:00</button>
-        <div class="m">4 min · 17 cones · lane ${lane}' · box ${box}' · weave ${wv}' · one easy lap</div>
+        <div class="m">4 min · ${nCones<17 ? nCones+' of 17 cones today' : '17 cones'} · ${[...sizes,'one easy lap'].join(' · ')}</div>
       </div>
-      <div class="fig wide">${rangeFig(c)}</div>
+      <div class="fig wide">${rangeFig(c, need)}</div>
+      ${today.length<GROUPS.length ? `<button class="chip no-print" id="fullrange">${fullRange ? "Show today's cones only" : 'Show all 17 cones'}</button>` : ''}
       <details class="no-print"><summary><span class="n">Cone placement steps</span></summary>
         <ol class="steps">
-          <li><b>Runway line A.</b> A straight line along the lot. Cone at 0', cone at 60' (20 paces).</li>
-          <li><b>Runway line B.</b> ${lane}' to the right of A. Cones at 0' and 60'.</li>
-          <li><b>Swerve cone.</b> On line A's centerline, at 100'.</li>
-          <li><b>Box.</b> Near corners at 120' on line A and ${box}' to the right. Far corners 60' further. Four cones.</li>
-          <li><b>Weave.</b> A line 10' right of line B, starting at 10'. Five cones, ${wv}' apart.</li>
-          <li><b>Curve.</b> Three cones marking the outside of an arc below the swerve cone: 70', 88' (8' deeper), 106'.</li>
+          ${steps.filter(([g])=>need.includes(g)).map(x=>`<li>${x[1]}</li>`).join('')}
         </ol></details>
+      ${done ? '' : `<button class="primary no-print" id="ridebtn" style="margin-top:12px">${chain ? 'Back to ride view' : 'Start riding · 16 min'}</button>`}
       ${block(A,8,'A')}
       ${block(B,6,'B')}
       <div class="block"><div class="t">Cool down</div><button class="timer" data-timer="cool" data-min="2">2:00</button><div class="m">2 min · one slow lap, then rate the drills</div></div>
@@ -432,22 +448,54 @@ function renderToday(){
   const mark=document.getElementById('mark'); if(mark) mark.onclick=()=>{ state.done[s.key]={ts:Date.now(),r:{...ratings}}; save(); stopTimers(); prep={}; viewCycle=currentCycle(); viewSession=null; renderToday(); window.scrollTo(0,0); };
   q('#today [data-undo]').forEach(b=>b.onclick=()=>{ delete state.done[b.dataset.undo]; save(); renderToday(); });
   q('#today [data-timer]').forEach(b=>b.onclick=()=>toggleTimer(b));
+  for(const [id,t] of Object.entries(timers)) if(t.over){ const b=tbtn(id); b.className='timer over'; b.textContent='Done'; }
+  const fr=document.getElementById('fullrange'); if(fr) fr.onclick=()=>{ fullRange=!fullRange; const y=window.scrollY; renderToday(); window.scrollTo(0,y); };
+  const rb=document.getElementById('ridebtn'); if(rb) rb.onclick=()=>{
+    if(chain){ document.getElementById('rideview').hidden=false; return; }
+    stopTimers(); unlock(); chain=['B','cool']; rb.textContent='Back to ride view'; startTimer('A'); };
 }
+const fmt = s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+const tbtn = id=>document.querySelector(`#today [data-timer="${id}"]`);
+function wake(){ try{ navigator.wakeLock.request('screen').then(l=>lock=l,()=>{}); }catch(e){} }
+// Call from a tap: iOS only allows sound after a user gesture. The wake lock keeps the screen on.
+function unlock(){ try{ if(navigator.audioSession) navigator.audioSession.type='playback'; ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume(); }catch(e){} wake(); }
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && Object.keys(timers).length) wake(); });
 function toggleTimer(b){
   const id=b.dataset.timer;
+  if(chain && id!=='setup') return stopTimers();          // tapping a block timer during a one-tap session stops the session
   if(timers[id]){ clearInterval(timers[id].iv); delete timers[id]; alarmOff(); b.className='timer'; b.textContent=b.dataset.min+':00'; return; }
-  // The Start tap is the user gesture iOS needs to allow sound; the wake lock keeps the screen (and this timer) alive.
-  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume(); }catch(e){}
-  try{ navigator.wakeLock.request('screen').then(l=>lock=l,()=>{}); }catch(e){}
-  let left=+b.dataset.min*60; b.className='timer run';
-  const tick=()=>{ if(left<=0){ b.className='timer over'; b.textContent='Done'; clearInterval(timers[id].iv); alarmOn(); return; }
-    b.textContent=`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; left--; };
-  tick(); timers[id]={iv:setInterval(tick,1000)};
+  unlock(); startTimer(id);
 }
-function stopTimers(){ for(const t of Object.values(timers)) clearInterval(t.iv); timers={}; alarmOff(); if(lock){ lock.release(); lock=null; } }
-// End-of-block alarm: full-screen flash + beep twice a second for 20 s, or until tapped.
+// A timer counts against a fixed end time, so it is still right after the phone sleeps or the app is backgrounded.
+// `chain` holds the blocks still to come in a one-tap session; each starts at the moment the previous one ended.
+function startTimer(id, t0=Date.now()){
+  const end=t0+tbtn(id).dataset.min*60000, view=document.getElementById('rideview');
+  if(chain) view.hidden=false;
+  const tick=()=>{ const b=tbtn(id), left=Math.ceil((end-Date.now())/1000);
+    if(left>0){ b.className='timer run'; b.textContent=fmt(left); if(chain) rideShow(id,left); return; }
+    clearInterval(timers[id].iv); timers[id].over=true; b.className='timer over'; b.textContent='Done';
+    if(!chain) return alarmOn(40);
+    const next=chain.shift();
+    if(next){ alarmOn(20,'Next · '+rideInfo[next].t); startTimer(next,end); }
+    else { chain=null; rideHide(); alarmOn(40,'Session done · rate the drills'); }
+  };
+  timers[id]={iv:setInterval(tick,250)}; tick();
+}
+function stopTimers(){
+  for(const t of Object.values(timers)) clearInterval(t.iv); timers={}; chain=null; alarmOff(); rideHide(); if(lock){ lock.release(); lock=null; }
+  document.querySelectorAll('#today [data-timer]').forEach(b=>{ b.className='timer'; b.textContent=b.dataset.min+':00'; });
+}
+// Ride view: drill, countdown and one cue, big enough to read from the saddle. Tap it for the normal screen.
+function rideShow(id,left){
+  const v=document.getElementById('rideview'), i=rideInfo[id], nx=chain[0];
+  if(v.dataset.id!==id){ v.dataset.id=id; v.innerHTML=`<div class="rt">${i.t}</div><div class="rc"></div><div class="rq">${i.q}</div><div class="rn">${nx ? 'Next · '+rideInfo[nx].t : 'Last block'} · tap for details</div>`; }
+  v.querySelector('.rc').textContent=fmt(left);
+}
+function rideHide(){ const v=document.getElementById('rideview'); v.hidden=true; delete v.dataset.id; const rb=document.getElementById('ridebtn'); if(rb) rb.textContent='Start riding · 16 min'; }
+document.getElementById('rideview').onclick=e=>e.currentTarget.hidden=true;
+// Alarm: full-screen flash + beep twice a second for n half-seconds, or until tapped.
 function beep(){ if(!ac) return; const o=ac.createOscillator(); o.type='square'; o.frequency.value=1760; o.connect(ac.destination); o.start(); o.stop(ac.currentTime+.25); }
-function alarmOn(){ alarmOff(); let n=0; document.getElementById('flash').hidden=false; beep(); alarm=setInterval(()=>{ if(++n>=40) alarmOff(); else beep(); },500); }
+function alarmOn(n, text='Time · tap to stop'){ alarmOff(); let k=0; const f=document.getElementById('flash'); f.textContent=text; f.hidden=false; beep(); alarm=setInterval(()=>{ if(++k>=n) alarmOff(); else beep(); },500); }
 function alarmOff(){ clearInterval(alarm); document.getElementById('flash').hidden=true; }
 document.getElementById('flash').onclick=alarmOff;
 
@@ -459,7 +507,7 @@ function renderCycle(){
     return `<b>${DRILLS[n].name}</b><span>${rs.length? rs.join(' → ') : '—'}</span>`; }).join('');
   document.getElementById('cycle').innerHTML=`
     <section class="card">
-      <div class="row" style="margin-top:0"><button data-cyc="${c-1}" ${c<=1?'disabled':''}>◀ Cycle ${c-1}</button><button data-cyc="${c+1}" ${c>=8?'disabled':''}>Cycle ${c+1} ▶</button></div>
+      <div class="row" style="margin-top:0">${c>1 ? `<button data-cyc="${c-1}">◀ Cycle ${c-1}</button>` : '<span></span>'}${c<8 ? `<button data-cyc="${c+1}">Cycle ${c+1} ▶</button>` : ''}</div>
       <div class="eyebrow" style="margin-top:12px">Cycle ${c} of 8 · strategic goal</div>
       <div class="goal">${p.goal}</div>
       <div class="hit"><b>Hit it:</b> ${p.hit}</div>
@@ -478,7 +526,7 @@ function renderCycle(){
     </section>`;
   document.querySelectorAll('#cycle [data-cyc]').forEach(b=>b.onclick=()=>{ viewCycle=+b.dataset.cyc; viewSession=null; renderCycle(); });
   document.querySelectorAll('#cycle [data-session]').forEach(b=>b.onclick=()=>{ viewSession=b.dataset.session; go('today'); });
-  document.getElementById('exp').onclick=()=>{ const t=document.getElementById('io'); t.value=JSON.stringify(state); t.select(); navigator.clipboard?.writeText(t.value).catch(()=>{}); };
+  document.getElementById('exp').onclick=()=>{ const t=document.getElementById('io'); t.value=JSON.stringify(state); t.select(); navigator.clipboard?.writeText(t.value).catch(()=>{}); navigator.share?.({title:'MC Trainer progress', text:t.value})?.catch(()=>{}); };
   document.getElementById('imp').onclick=()=>{ try{ const v=JSON.parse(document.getElementById('io').value); if(v&&v.done){ state=v; save(); viewCycle=currentCycle(); renderCycle(); } }catch(e){ alert('That is not exported progress.'); } };
 }
 
