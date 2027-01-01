@@ -73,6 +73,8 @@ nav button[aria-current="page"]{color:var(--ink);box-shadow:inset 0 3px 0 var(--
 .timer{grid-column:2;grid-row:1/3;font-family:"Barlow Condensed",Arial,sans-serif;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;min-width:96px;text-align:center;padding:8px 10px}
 .timer.run{border-color:var(--cone);color:var(--cone)}
 .timer.over{background:var(--go);border-color:var(--go);color:#fff}
+#flash{position:fixed;inset:0;z-index:99;border:0;border-radius:0;background:var(--cone);color:#111;font:700 44px "Barlow Condensed",Arial,sans-serif;text-transform:uppercase;animation:flash .5s steps(1) infinite}
+@keyframes flash{50%{background:#fff}}
 .rate{display:flex;gap:6px;margin-top:6px}
 .rate button{width:40px;height:40px;padding:0;font-family:"Barlow Condensed",Arial,sans-serif;font-size:18px;font-weight:600}
 .rate button.on{background:var(--cone);border-color:var(--cone);color:#fff}
@@ -129,6 +131,7 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,Menlo,monospace;b
 <section class="screen" id="ref" hidden></section>
 </div>
 
+<button id="flash" hidden>Time · tap to stop</button>
 <nav aria-label="Screens">
   <button data-go="today" aria-current="page">Today</button>
   <button data-go="cycle">Cycle</button>
@@ -357,7 +360,7 @@ const coreDone = c => PLAN[c-1].core.filter((_,i)=>state.done[`c${c}s${i+1}`]).l
 const currentCycle = ()=>{ for(let c=1;c<=8;c++) if(coreDone(c)<3) return c; return 8; };
 let viewCycle = currentCycle();
 let viewSession = null; // key
-let timers = {};
+let timers = {}, ac, alarm, lock;
 
 // ---- Today ----
 function renderToday(){
@@ -431,13 +434,21 @@ function renderToday(){
 }
 function toggleTimer(b){
   const id=b.dataset.timer;
-  if(timers[id]){ clearInterval(timers[id].iv); delete timers[id]; b.className='timer'; b.textContent=b.dataset.min+':00'; return; }
+  if(timers[id]){ clearInterval(timers[id].iv); delete timers[id]; alarmOff(); b.className='timer'; b.textContent=b.dataset.min+':00'; return; }
+  // The Start tap is the user gesture iOS needs to allow sound; the wake lock keeps the screen (and this timer) alive.
+  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; ac=ac||new (window.AudioContext||window.webkitAudioContext)(); ac.resume(); }catch(e){}
+  try{ navigator.wakeLock.request('screen').then(l=>lock=l,()=>{}); }catch(e){}
   let left=+b.dataset.min*60; b.className='timer run';
-  const tick=()=>{ if(left<=0){ b.className='timer over'; b.textContent='Done'; clearInterval(timers[id].iv); return; }
+  const tick=()=>{ if(left<=0){ b.className='timer over'; b.textContent='Done'; clearInterval(timers[id].iv); alarmOn(); return; }
     b.textContent=`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`; left--; };
   tick(); timers[id]={iv:setInterval(tick,1000)};
 }
-function stopTimers(){ for(const t of Object.values(timers)) clearInterval(t.iv); timers={}; }
+function stopTimers(){ for(const t of Object.values(timers)) clearInterval(t.iv); timers={}; alarmOff(); if(lock){ lock.release(); lock=null; } }
+// End-of-block alarm: full-screen flash + beep twice a second for 20 s, or until tapped.
+function beep(){ if(!ac) return; const o=ac.createOscillator(); o.type='square'; o.frequency.value=1760; o.connect(ac.destination); o.start(); o.stop(ac.currentTime+.25); }
+function alarmOn(){ alarmOff(); let n=0; document.getElementById('flash').hidden=false; beep(); alarm=setInterval(()=>{ if(++n>=40) alarmOff(); else beep(); },500); }
+function alarmOff(){ clearInterval(alarm); document.getElementById('flash').hidden=true; }
+document.getElementById('flash').onclick=alarmOff;
 
 // ---- Cycle ----
 function renderCycle(){
